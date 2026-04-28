@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>RNN vs LSTM Sentiment Analyzer</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: Arial, sans-serif;
+      background: #f0f2f5;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 40px 16px;
+    }
+
+    h1 {
+      font-size: 1.8rem;
+      color: #222;
+      margin-bottom: 6px;
+      text-align: center;
+    }
+
+    p.subtitle {
+      color: #666;
+      margin-bottom: 30px;
+      text-align: center;
+    }
+
+    .container {
+      background: #fff;
+      border-radius: 12px;
+      padding: 30px;
+      width: 100%;
+      max-width: 750px;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.10);
+    }
+
+    textarea {
+      width: 100%;
+      height: 140px;
+      border: 1px solid #ccc;
+      border-radius: 8px;
+      padding: 12px;
+      font-size: 1rem;
+      resize: vertical;
+      outline: none;
+      transition: border 0.2s;
+    }
+
+    textarea:focus { border-color: #4a90e2; }
+
+    button {
+      margin-top: 14px;
+      width: 100%;
+      padding: 13px;
+      background: #4a90e2;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 1rem;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    button:hover  { background: #357abd; }
+    button:active { background: #2a6099; }
+
+    .results {
+      display: flex;
+      gap: 16px;
+      margin-top: 28px;
+    }
+
+    .card {
+      flex: 1;
+      border-radius: 10px;
+      padding: 22px;
+      text-align: center;
+      background: #f8f9fa;
+      border: 2px solid #e0e0e0;
+      transition: border-color 0.3s;
+    }
+
+    .card h2 {
+      font-size: 1rem;
+      color: #555;
+      margin-bottom: 16px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .label {
+      font-size: 1.6rem;
+      font-weight: bold;
+      margin-bottom: 10px;
+    }
+
+    .label.positive { color: #27ae60; }
+    .label.negative { color: #e74c3c; }
+
+    .score-bar-bg {
+      background: #e0e0e0;
+      border-radius: 999px;
+      height: 12px;
+      overflow: hidden;
+      margin-bottom: 8px;
+    }
+
+    .score-bar {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.6s ease;
+    }
+
+    .score-bar.positive { background: #27ae60; }
+    .score-bar.negative { background: #e74c3c; }
+
+    .score-text {
+      font-size: 0.9rem;
+      color: #666;
+    }
+
+    /* ── States ── */
+    .hidden { display: none; }
+
+    #error-msg {
+      color: #e74c3c;
+      margin-top: 12px;
+      text-align: center;
+      font-size: 0.95rem;
+    }
+
+    #loading {
+      text-align: center;
+      color: #888;
+      margin-top: 20px;
+      font-size: 0.95rem;
+    }
+
+    @media (max-width: 500px) {
+      .results { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Sentiment Analyzer</h1>
+  <p class="subtitle">SimpleRNN vs LSTM — side-by-side comparison</p>
+
+  <div class="container">
+    <textarea id="review-input"
+              placeholder="Type a movie review here, e.g. 'This film was absolutely amazing! The acting was superb...'"></textarea>
+
+    <button id="analyze-btn" onclick="analyze()">Analyze Sentiment</button>
+
+    <p id="error-msg" class="hidden"></p>
+    <p id="loading"   class="hidden">⏳ Analyzing...</p>
+
+    <div class="results hidden" id="results">
+
+      <div class="card" id="rnn-card">
+        <h2>Simple RNN</h2>
+        <div class="label" id="rnn-label">—</div>
+        <div class="score-bar-bg">
+          <div class="score-bar" id="rnn-bar" style="width:0%"></div>
+        </div>
+        <div class="score-text" id="rnn-score">Score: —</div>
+      </div>
+
+      <div class="card" id="lstm-card">
+        <h2>LSTM</h2>
+        <div class="label" id="lstm-label">—</div>
+        <div class="score-bar-bg">
+          <div class="score-bar" id="lstm-bar" style="width:0%"></div>
+        </div>
+        <div class="score-text" id="lstm-score">Score: —</div>
+      </div>
+
+    </div>
+  </div>
+
+  <script>
+    async function analyze() {
+      const text = document.getElementById("review-input").value.trim();
+      const errorEl   = document.getElementById("error-msg");
+      const loadingEl = document.getElementById("loading");
+      const resultsEl = document.getElementById("results");
+
+      errorEl.classList.add("hidden");
+      resultsEl.classList.add("hidden");
+
+      if (!text) {
+        showError("Please enter a review first.");
+        return;
+      }
+
+      loadingEl.classList.remove("hidden");
+      document.getElementById("analyze-btn").disabled = true;
+
+      try {
+        const response = await fetch("/predict", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text })
+        });
+
+        if (!response.ok) throw new Error("Server error: " + response.status);
+
+        const data = await response.json();
+
+        if (data.error) throw new Error(data.error);
+
+        fillCard("rnn",  data.rnn_result);
+        fillCard("lstm", data.lstm_result);
+
+        resultsEl.classList.remove("hidden");
+
+      } catch (err) {
+        showError("Error: " + err.message);
+      } finally {
+        loadingEl.classList.add("hidden");
+        document.getElementById("analyze-btn").disabled = false;
+      }
+    }
+
+    function fillCard(prefix, result) {
+      const sentiment  = result.label.toLowerCase(); 
+      const pct        = Math.round(result.score * 100);
+
+      const labelEl = document.getElementById(prefix + "-label");
+      const barEl   = document.getElementById(prefix + "-bar");
+      const scoreEl = document.getElementById(prefix + "-score");
+      const cardEl  = document.getElementById(prefix + "-card");
+
+      labelEl.textContent  = result.label;
+      labelEl.className    = "label " + sentiment;
+      scoreEl.textContent  = `Score: ${result.score} (${pct}%)`;
+
+      barEl.style.width = pct + "%";
+      barEl.className   = "score-bar " + sentiment;
+
+      cardEl.style.borderColor = sentiment === "positive" ? "#27ae60" : "#e74c3c";
+    }
+
+    function showError(msg) {
+      const el = document.getElementById("error-msg");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+    }
+
+    document.getElementById("review-input").addEventListener("keydown", function(e) {
+      if (e.key === "Enter" && e.ctrlKey) analyze();
+    });
+  </script>
+
+</body>
+</html>
